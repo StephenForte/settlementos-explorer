@@ -1,8 +1,10 @@
 /**
  * Scrub server-side RPC URLs and the Etherscan API key from text that
  * leaves the MCP boundary. Match by configured value (full URL, host,
- * path segment, query value) and by URL shape so a viem message-format
- * change cannot reopen the leak.
+ * and credential-like leftovers) and by URL shape so a viem message-format
+ * change cannot reopen the leak. Short path fragments are not replaced as
+ * raw substrings: values such as `polygon-amoy` or `sepolia` also appear
+ * in public MCP fields.
  */
 
 import { NETWORK_IDS, NETWORKS } from '../../src/config/networks.ts'
@@ -11,7 +13,8 @@ import { getEtherscanApiKey, getEnv } from '../../src/lib/env.ts'
 const REDACTED = '[redacted]'
 const URL_RE = /\b(?:https?|wss?):\/\/[^\s"'<>\\]+/gi
 const TRAILING_PUNCT_RE = /[),.;:]+$/
-const MIN_FRAGMENT_LEN = 4
+const MIN_KEY_LEN = 4
+const MIN_CREDENTIAL_FRAGMENT_LEN = 16
 
 const RPC_ENV_NAMES = [
   'VITE_FORTEL2_SEPOLIA_RPC_URL',
@@ -31,28 +34,76 @@ function addSecret(secrets: Set<string>, value: string | undefined, minLen = 1) 
   secrets.add(trimmed)
 }
 
-function addUrlSecrets(secrets: Set<string>, raw: string | undefined) {
+function publicAllowlist(): Set<string> {
+  const allow = new Set<string>()
+  for (const id of NETWORK_IDS) {
+    const network = NETWORKS[id]
+    allow.add(network.id)
+    allow.add(network.name)
+    allow.add(network.nativeSymbol)
+    if (network.explorerName) allow.add(network.explorerName)
+    if (network.explorerUrl) {
+      allow.add(network.explorerUrl)
+      try {
+        const parsed = new URL(network.explorerUrl)
+        allow.add(parsed.hostname)
+        allow.add(parsed.host)
+      } catch {
+        // Ignore a malformed explorer URL; it is not a credential.
+      }
+    }
+  }
+  return allow
+}
+
+function isPublicFragment(value: string, allow: Set<string>): boolean {
+  if (allow.has(value)) return true
+  for (const item of allow) {
+    if (item.includes(value)) return true
+  }
+  return false
+}
+
+function addCredentialFragment(
+  secrets: Set<string>,
+  value: string | undefined,
+  allow: Set<string>,
+) {
+  if (!value) return
+  const trimmed = value.trim()
+  if (trimmed.length < MIN_CREDENTIAL_FRAGMENT_LEN) return
+  if (isPublicFragment(trimmed, allow)) return
+  secrets.add(trimmed)
+}
+
+function addUrlSecrets(
+  urls: Set<string>,
+  hosts: Set<string>,
+  fragments: Set<string>,
+  raw: string | undefined,
+  allow: Set<string>,
+) {
   if (!raw) return
   const url = raw.trim()
   if (!url) return
-  addSecret(secrets, url)
+  addSecret(urls, url)
   try {
     const parsed = new URL(url)
-    addSecret(secrets, parsed.hostname)
-    addSecret(secrets, parsed.host)
-    addSecret(secrets, parsed.username, MIN_FRAGMENT_LEN)
-    addSecret(secrets, parsed.password, MIN_FRAGMENT_LEN)
+    addSecret(hosts, parsed.hostname)
+    addSecret(hosts, parsed.host)
+    addCredentialFragment(fragments, parsed.username, allow)
+    addCredentialFragment(fragments, parsed.password, allow)
     for (const segment of parsed.pathname.split('/')) {
       if (!segment) continue
-      addSecret(secrets, segment, MIN_FRAGMENT_LEN)
+      addCredentialFragment(fragments, segment, allow)
       try {
-        addSecret(secrets, decodeURIComponent(segment), MIN_FRAGMENT_LEN)
+        addCredentialFragment(fragments, decodeURIComponent(segment), allow)
       } catch {
         // Keep the raw segment if it is not valid URI encoding.
       }
     }
     for (const value of parsed.searchParams.values()) {
-      addSecret(secrets, value, MIN_FRAGMENT_LEN)
+      addCredentialFragment(fragments, value, allow)
     }
   } catch {
     // Non-URL strings still get exact-value replacement above.
@@ -74,17 +125,23 @@ function publicExplorerOrigins(): Set<string> {
 }
 
 function collectSecrets(): string[] {
-  const secrets = new Set<string>()
+  const allow = publicAllowlist()
+  const urls = new Set<string>()
+  const hosts = new Set<string>()
+  const fragments = new Set<string>()
+  const keys = new Set<string>()
   for (const id of NETWORK_IDS) {
-    addUrlSecrets(secrets, NETWORKS[id].rpcUrl)
-    addUrlSecrets(secrets, NETWORKS[id].readRpcUrl)
+    addUrlSecrets(urls, hosts, fragments, NETWORKS[id].rpcUrl, allow)
+    addUrlSecrets(urls, hosts, fragments, NETWORKS[id].readRpcUrl, allow)
   }
   for (const name of RPC_ENV_NAMES) {
-    addUrlSecrets(secrets, getEnv(name))
+    addUrlSecrets(urls, hosts, fragments, getEnv(name), allow)
   }
-  addSecret(secrets, getEtherscanApiKey(), MIN_FRAGMENT_LEN)
-  addSecret(secrets, getEnv('VITE_ETHERSCAN_API_KEY', 'ETHERSCAN_API_KEY'), MIN_FRAGMENT_LEN)
-  return [...secrets].sort((a, b) => b.length - a.length)
+  addSecret(keys, getEtherscanApiKey(), MIN_KEY_LEN)
+  addSecret(keys, getEnv('VITE_ETHERSCAN_API_KEY', 'ETHERSCAN_API_KEY'), MIN_KEY_LEN)
+  return [...urls, ...hosts, ...keys, ...fragments].sort(
+    (a, b) => b.length - a.length,
+  )
 }
 
 function replaceLiteral(haystack: string, needle: string): string {
@@ -105,18 +162,25 @@ function isPublicExplorerUrl(candidate: string, origins: Set<string>): boolean {
   }
 }
 
-/** Sanitize one outbound MCP string. */
-export function sanitizeMcpText(text: string): string {
-  let out = text
-  for (const secret of collectSecrets()) {
-    out = replaceLiteral(out, secret)
-  }
+function redactNonPublicUrls(text: string): string {
   const origins = publicExplorerOrigins()
-  return out.replace(URL_RE, (match) => {
+  return text.replace(URL_RE, (match) => {
     const { url, trailing } = splitTrailingPunctuation(match)
     if (isPublicExplorerUrl(url, origins)) return match
     return `${REDACTED}${trailing}`
   })
+}
+
+/** Sanitize one outbound MCP string. */
+export function sanitizeMcpText(text: string): string {
+  // Shape-match first so a host replacement cannot leave a broken URL that
+  // still contains a path key. Full configured URLs are also replaced by
+  // value in case a message prints them without a scheme we recognise.
+  let out = redactNonPublicUrls(text)
+  for (const secret of collectSecrets()) {
+    out = replaceLiteral(out, secret)
+  }
+  return redactNonPublicUrls(out)
 }
 
 /** Walk JSON-safe values and sanitize every string. */

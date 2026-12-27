@@ -8,7 +8,7 @@ const FORTEL2_RPC =
 const FORTEL2_READ =
   'https://read-f6ae-fortel2.sentinel.test/v2/PathKeyFortel2ReadCCC333?apikey=QueryValFortel2ReadDDD444'
 const AMOY_RPC =
-  'https://rpc-f6ae-amoy.sentinel.test/v2/PathKeyAmoyEEE555?apikey=QueryValAmoyFFF666'
+  'https://rpc-f6ae-amoy.sentinel.test/polygon-amoy/PathKeyAmoyEEE555?apikey=QueryValAmoyFFF666'
 const ETHERSCAN_KEY = 'EtherscanKeyF6aeGGG777'
 
 const SENTINEL_PARTS = [
@@ -200,6 +200,9 @@ describe('MCP RPC URL leak (F6ae)', () => {
     }
     expect(listedText).toContain('https://sepolia.basescan.org')
     expect(resourceText).toContain('https://sepolia.basescan.org')
+    expect(listedText).toContain('polygon-amoy')
+    expect(resourceText).toContain('polygon-amoy')
+    expect(listedText).toContain('fortel2-sepolia')
   })
 
   it('T2/T4: tool and prompt RPC failures leak no sentinel and still name the failure', async () => {
@@ -332,5 +335,12 @@ describe('MCP RPC URL leak (F6ae)', () => {
       `Explorer API failed for key ${ETHERSCAN_KEY} at https://api.etherscan.io/v2/api?apikey=${ETHERSCAN_KEY}`,
     )
     expect(etherscan).not.toContain(ETHERSCAN_KEY)
+
+    const publicFields = sanitizeMcpText(
+      'polygon-amoy fortel2-sepolia base-sepolia sepolia user',
+    )
+    expect(publicFields).toBe(
+      'polygon-amoy fortel2-sepolia base-sepolia sepolia user',
+    )
   })
 })
