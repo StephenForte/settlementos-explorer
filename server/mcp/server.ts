@@ -38,6 +38,8 @@ import {
   type NetworkId,
 } from '../../src/config/networks.ts'
 import { textJson, toolError, toJsonSafe } from './json.ts'
+import { listPublicNetworks } from './public-networks.ts'
+import { sanitizeMcpText } from './sanitize.ts'
 
 const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/
 const ROLES = [
@@ -204,7 +206,7 @@ export function createExplorerMcpServer(): McpServer {
     async () =>
       textJson([
         {
-          networks: NETWORK_IDS.map((id) => NETWORKS[id]),
+          networks: listPublicNetworks(),
         },
       ]),
   )
@@ -513,10 +515,8 @@ export function createExplorerMcpServer(): McpServer {
         {
           uri: uri.href,
           mimeType: 'application/json',
-          text: JSON.stringify(
-            { networks: NETWORK_IDS.map((id) => NETWORKS[id]) },
-            null,
-            2,
+          text: sanitizeMcpText(
+            JSON.stringify({ networks: listPublicNetworks() }, null, 2),
           ),
         },
       ],
@@ -535,10 +535,8 @@ export function createExplorerMcpServer(): McpServer {
         {
           uri: uri.href,
           mimeType: 'application/json',
-          text: JSON.stringify(
-            { addresses: filterAddressBook({}) },
-            null,
-            2,
+          text: sanitizeMcpText(
+            JSON.stringify({ addresses: filterAddressBook({}) }, null, 2),
           ),
         },
       ],
@@ -565,26 +563,28 @@ export function createExplorerMcpServer(): McpServer {
       const networkId =
         typeof variables.networkId === 'string' ? variables.networkId : ''
       if (!isNetworkId(networkId)) {
-        throw new Error('Invalid networkId.')
+        throw new Error(sanitizeMcpText('Invalid networkId.'))
       }
       return {
         contents: [
           {
             uri: uri.href,
             mimeType: 'application/json',
-            text: JSON.stringify(
-              {
-                networkId,
-                addresses: getAddressesForNetwork(networkId).map((e) => ({
-                  address: e.address,
-                  role: e.role,
-                  label: e.label,
-                  entityId: e.entityId ?? null,
-                  token: e.token ?? null,
-                })),
-              },
-              null,
-              2,
+            text: sanitizeMcpText(
+              JSON.stringify(
+                {
+                  networkId,
+                  addresses: getAddressesForNetwork(networkId).map((e) => ({
+                    address: e.address,
+                    role: e.role,
+                    label: e.label,
+                    entityId: e.entityId ?? null,
+                    token: e.token ?? null,
+                  })),
+                },
+                null,
+                2,
+              ),
             ),
           },
         ],
@@ -614,7 +614,7 @@ export function createExplorerMcpServer(): McpServer {
               role: 'user' as const,
               content: {
                 type: 'text' as const,
-                text: 'Pass a valid networkId and 0x address.',
+                text: sanitizeMcpText('Pass a valid networkId and 0x address.'),
               },
             },
           ],
@@ -632,26 +632,28 @@ export function createExplorerMcpServer(): McpServer {
               role: 'user' as const,
               content: {
                 type: 'text' as const,
-                text: [
-                  'Answer questions about this SettlementOS explorer address using only the JSON below.',
-                  'Do not invent balances, transfers, or labels.',
-                  '',
-                  '```json',
-                  JSON.stringify(
-                    toJsonSafe({
-                      networkId: net,
-                      address,
-                      label: entry?.label ?? null,
-                      role: entry?.role ?? null,
-                      entityId: entry?.entityId ?? null,
-                      balances,
-                      activity: transfers,
-                    }),
-                    null,
-                    2,
-                  ),
-                  '```',
-                ].join('\n'),
+                text: sanitizeMcpText(
+                  [
+                    'Answer questions about this SettlementOS explorer address using only the JSON below.',
+                    'Do not invent balances, transfers, or labels.',
+                    '',
+                    '```json',
+                    JSON.stringify(
+                      toJsonSafe({
+                        networkId: net,
+                        address,
+                        label: entry?.label ?? null,
+                        role: entry?.role ?? null,
+                        entityId: entry?.entityId ?? null,
+                        balances,
+                        activity: transfers,
+                      }),
+                      null,
+                      2,
+                    ),
+                    '```',
+                  ].join('\n'),
+                ),
               },
             },
           ],
@@ -663,7 +665,9 @@ export function createExplorerMcpServer(): McpServer {
               role: 'user' as const,
               content: {
                 type: 'text' as const,
-                text: `Could not load address: ${err instanceof Error ? err.message : String(err)}`,
+                text: sanitizeMcpText(
+                  `Could not load address: ${err instanceof Error ? err.message : String(err)}`,
+                ),
               },
             },
           ],
@@ -699,7 +703,9 @@ export function createExplorerMcpServer(): McpServer {
               role: 'user' as const,
               content: {
                 type: 'text' as const,
-                text: 'Pass between 2 and 4 comma-separated entity ids.',
+                text: sanitizeMcpText(
+                  'Pass between 2 and 4 comma-separated entity ids.',
+                ),
               },
             },
           ],
@@ -739,7 +745,9 @@ export function createExplorerMcpServer(): McpServer {
           })
         } catch (err) {
           errors.push(
-            `${id}: ${err instanceof Error ? err.message : String(err)}`,
+            sanitizeMcpText(
+              `${id}: ${err instanceof Error ? err.message : String(err)}`,
+            ),
           )
         }
       }
@@ -749,17 +757,19 @@ export function createExplorerMcpServer(): McpServer {
             role: 'user' as const,
             content: {
               type: 'text' as const,
-              text: [
-                'Compare these SettlementOS entities across Base Sepolia, ForteL2 Sepolia, and Polygon Amoy.',
-                'Cover wallets, roles, and balance differences when present.',
-                errors.length ? `Load errors:\n${errors.join('\n')}` : '',
-                '',
-                '```json',
-                JSON.stringify(toJsonSafe(packages), null, 2),
-                '```',
-              ]
-                .filter(Boolean)
-                .join('\n'),
+              text: sanitizeMcpText(
+                [
+                  'Compare these SettlementOS entities across Base Sepolia, ForteL2 Sepolia, and Polygon Amoy.',
+                  'Cover wallets, roles, and balance differences when present.',
+                  errors.length ? `Load errors:\n${errors.join('\n')}` : '',
+                  '',
+                  '```json',
+                  JSON.stringify(toJsonSafe(packages), null, 2),
+                  '```',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              ),
             },
           },
         ],
