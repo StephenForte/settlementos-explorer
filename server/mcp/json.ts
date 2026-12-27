@@ -1,3 +1,5 @@
+import { sanitizeMcpText, sanitizeMcpValue } from './sanitize.ts'
+
 /** JSON helpers that stringify bigint fields as decimal strings. */
 
 export function toJsonSafe(value: unknown): unknown {
@@ -14,7 +16,7 @@ export function textJson(items: unknown[]) {
     content: [
       {
         type: 'text' as const,
-        text: JSON.stringify(toJsonSafe(payload), null, 2),
+        text: JSON.stringify(sanitizeMcpValue(toJsonSafe(payload)), null, 2),
       },
     ],
   }
@@ -23,6 +25,6 @@ export function textJson(items: unknown[]) {
 export function toolError(message: string) {
   return {
     isError: true,
-    content: [{ type: 'text' as const, text: message }],
+    content: [{ type: 'text' as const, text: sanitizeMcpText(message) }],
   }
 }
