@@ -1263,3 +1263,27 @@ highest number here.
   scanned 118 files (101 TypeScript) with 1,900 Pro rules and no crash:
   17 findings, 0 blocking.
 
+### D51: MCP output is an allowlist plus a sanitizer at the boundary
+
+- Date: 2026-12-26. Task: F6ae, PR #71.
+- Decision: `list_networks` and `explorer://networks` return only the six
+  fields named one by one in `server/mcp/public-networks.ts` (id, name,
+  chainId, explorerName, explorerUrl, nativeSymbol). `rpcUrl`,
+  `readRpcUrl` and `etherscanApi` are no longer returned; that is an
+  intended breaking change. Every string leaving the MCP server passes
+  `server/mcp/sanitize.ts`, which removes configured RPC URLs and hosts,
+  the Etherscan key, credential fragments of 16+ characters, and any
+  http/https/ws/wss URL that is not on a public explorer origin.
+- Why: the non-`VITE_` RPC variables exist to hold keyed provider URLs
+  (`.env.example`), and both surfaces serialized whole `NETWORKS` objects.
+  viem 2.55.2 prints the request URL in errors and redacts only basic-auth.
+- Rule for later work: a new MCP tool, resource or prompt returns text
+  through `textJson`, `toolError` or `sanitizeMcpText`. A new
+  `NetworkConfig` field does not reach MCP clients unless it is added to
+  `public-networks.ts` on purpose. Error text in `src/chain/**` stays as it
+  is: the SPA shows it and its URLs are public.
+- Evidence: planner probe on `08601d6` with real clients and a failing
+  transport that echoes the URL: 19 sentinel hits on `main` (`3afa250`),
+  0 on the PR, across every tool, both prompts and all resources.
+- Known limit: a key shorter than 16 characters printed with no scheme and
+  no host would pass. No emitter of that shape is known.
