@@ -1265,7 +1265,10 @@ highest number here.
 
 ### D51: MCP output is an allowlist plus a sanitizer at the boundary
 
-- Date: 2026-12-26. Task: F6ae, PR #71.
+- Status: APPROVED
+- Type: security
+- Date: 2026-12-26
+- Source: F6ae, PR #71 (`08601d6`), planner review
 - Decision: `list_networks` and `explorer://networks` return only the six
   fields named one by one in `server/mcp/public-networks.ts` (id, name,
   chainId, explorerName, explorerUrl, nativeSymbol). `rpcUrl`,
